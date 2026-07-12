@@ -17,7 +17,7 @@ terraform {
 
 module "server" {
   source = "../../modules/server"
-  length = 2
+  length = 4
 }
 
 output "server_name" {
