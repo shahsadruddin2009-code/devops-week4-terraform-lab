@@ -39,13 +39,23 @@ jobs:
           terraform_wrapper: false
 
       # The lab's HTTP state backend (localhost:9090) only runs on the
-      # student's machine and is not reachable from CI, so the plan here
-      # uses local/ephemeral state (-backend=false) purely to preview
-      # changes on the PR. It does not read or write real environment state.
+      # student's machine and is not reachable from CI. An override file
+      # swaps in a local backend just for this plan preview, so CI never
+      # touches real environment state.
+      - name: Override backend for CI plan preview
+        if: steps.changes.outputs.env == 'true'
+        working-directory: envs/${{ matrix.env }}
+        run: |
+          cat > backend_override.tf <<'EOF'
+          terraform {
+            backend "local" {}
+          }
+          EOF
+
       - name: Terraform Init
         if: steps.changes.outputs.env == 'true'
         working-directory: envs/${{ matrix.env }}
-        run: terraform init -backend=false -input=false
+        run: terraform init -input=false
 
       - name: Terraform Plan
         if: steps.changes.outputs.env == 'true'
@@ -60,20 +70,25 @@ jobs:
         id: read_plan
         working-directory: envs/${{ matrix.env }}
         run: |
+          delimiter="EOF_$(uuidgen)"
           {
-            echo 'content<<EOF'
+            echo "content<<${delimiter}"
             cat plan_output.txt
-            echo EOF
+            echo "${delimiter}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Comment plan on PR
         if: steps.changes.outputs.env == 'true'
         uses: actions/github-script@v7
+        env:
+          TF_ENV_NAME: ${{ matrix.env }}
+          TF_PLAN_OUTCOME: ${{ steps.plan.outcome }}
+          TF_PLAN_TEXT: ${{ steps.read_plan.outputs.content }}
         with:
           script: |
-            const env = '${{ matrix.env }}';
-            const outcome = '${{ steps.plan.outcome }}';
-            const plan = `${{ steps.read_plan.outputs.content }}`;
+            const env = process.env.TF_ENV_NAME;
+            const outcome = process.env.TF_PLAN_OUTCOME;
+            const plan = process.env.TF_PLAN_TEXT;
             const body = [
               `#### Terraform Plan — \`${env}\` (${outcome})`,
               '```',
