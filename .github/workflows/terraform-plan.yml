@@ -39,13 +39,23 @@ jobs:
           terraform_wrapper: false
 
       # The lab's HTTP state backend (localhost:9090) only runs on the
-      # student's machine and is not reachable from CI, so the plan here
-      # uses local/ephemeral state (-backend=false) purely to preview
-      # changes on the PR. It does not read or write real environment state.
+      # student's machine and is not reachable from CI. An override file
+      # swaps in a local backend just for this plan preview, so CI never
+      # touches real environment state.
+      - name: Override backend for CI plan preview
+        if: steps.changes.outputs.env == 'true'
+        working-directory: envs/${{ matrix.env }}
+        run: |
+          cat > backend_override.tf <<'EOF'
+          terraform {
+            backend "local" {}
+          }
+          EOF
+
       - name: Terraform Init
         if: steps.changes.outputs.env == 'true'
         working-directory: envs/${{ matrix.env }}
-        run: terraform init -backend=false -reconfigure -input=false
+        run: terraform init -input=false
 
       - name: Terraform Plan
         if: steps.changes.outputs.env == 'true'
