@@ -45,7 +45,7 @@ jobs:
       - name: Terraform Init
         if: steps.changes.outputs.env == 'true'
         working-directory: envs/${{ matrix.env }}
-        run: terraform init -backend=false -input=false
+        run: terraform init -backend=false -reconfigure -input=false
 
       - name: Terraform Plan
         if: steps.changes.outputs.env == 'true'
