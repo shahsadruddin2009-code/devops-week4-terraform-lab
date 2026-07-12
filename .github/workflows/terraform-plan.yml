@@ -1,0 +1,92 @@
+name: Terraform Plan on PR
+
+on:
+  pull_request:
+    paths:
+      - "envs/dev/**"
+      - "envs/prod/**"
+      - "modules/server/**"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  plan:
+    name: terraform plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [dev, prod]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect changes for ${{ matrix.env }}
+        id: changes
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            env:
+              - 'envs/${{ matrix.env }}/**'
+              - 'modules/server/**'
+
+      - name: Setup Terraform
+        if: steps.changes.outputs.env == 'true'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      # The lab's HTTP state backend (localhost:9090) only runs on the
+      # student's machine and is not reachable from CI, so the plan here
+      # uses local/ephemeral state (-backend=false) purely to preview
+      # changes on the PR. It does not read or write real environment state.
+      - name: Terraform Init
+        if: steps.changes.outputs.env == 'true'
+        working-directory: envs/${{ matrix.env }}
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform Plan
+        if: steps.changes.outputs.env == 'true'
+        id: plan
+        working-directory: envs/${{ matrix.env }}
+        run: |
+          terraform plan -no-color -input=false 2>&1 | tee plan_output.txt
+        continue-on-error: true
+
+      - name: Read plan output
+        if: steps.changes.outputs.env == 'true'
+        id: read_plan
+        working-directory: envs/${{ matrix.env }}
+        run: |
+          {
+            echo 'content<<EOF'
+            cat plan_output.txt
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Comment plan on PR
+        if: steps.changes.outputs.env == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const env = '${{ matrix.env }}';
+            const outcome = '${{ steps.plan.outcome }}';
+            const plan = `${{ steps.read_plan.outputs.content }}`;
+            const body = [
+              `#### Terraform Plan — \`${env}\` (${outcome})`,
+              '```',
+              plan,
+              '```'
+            ].join('\n');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+      - name: Fail job if plan failed
+        if: steps.changes.outputs.env == 'true' && steps.plan.outcome == 'failure'
+        run: exit 1
